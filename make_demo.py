@@ -1,13 +1,3 @@
-#!/usr/bin/env python3
-"""
-趙老師方法版本：
-- 每一句台詞各自生成音檔（pyttsx3）
-- 讀每句 duration 計算字幕起訖時間
-- SubtitlesClip + TextClip 逐句同步字幕
-- concatenate_audioclips 串接旁白
-- CompositeAudioClip 混音（旁白 + 可選背景音樂 + 可選原始音軌）
-"""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -31,6 +21,18 @@ from moviepy.video.tools.subtitles import SubtitlesClip
 
 ROOT = Path(__file__).resolve().parent
 VOICE_DIR = ROOT / "voice_lines"
+VIDEO_FILES = {
+    "ORIG": ROOT / "video.mp4",
+    "GRAY": ROOT / "gray.mp4",
+    "HIST": ROOT / "hist.mp4",
+    "BLUR": ROOT / "blur.mp4",
+    "EDGE": ROOT / "edge.mp4",
+}
+BGM_CANDIDATES = [
+    "inspired-ambient-141686.mp3",
+    "calm-background-for-video-121519.mp3",
+    "background_music.mp3",
+]
 CN_FONT_CANDIDATES = [
     "/System/Library/Fonts/PingFang.ttc",
     "/System/Library/Fonts/STHeiti Light.ttc",
@@ -56,7 +58,7 @@ def segments() -> List[Segment]:
 
 
 def ensure_inputs_exist() -> None:
-    required = [ROOT / "video.mp4", ROOT / "gray.mp4", ROOT / "hist.mp4", ROOT / "blur.mp4", ROOT / "edge.mp4"]
+    required = list(VIDEO_FILES.values())
     missing = [p.name for p in required if not p.exists()]
     if missing:
         raise FileNotFoundError("缺少輸入影片檔：" + ", ".join(missing))
@@ -132,56 +134,46 @@ def generate_line_audio_files(lines: List[str]) -> Tuple[List[Path], List[AudioF
 
 
 def build_grid_clip(duration_s: float, highlight_cell: str) -> CompositeVideoClip:
-    """
-    5 區塊（2x3，第二排置中）：
-    上排：原始 / 灰階 / 直方圖均衡
-    下排：高斯 / 拉普拉斯
-    """
-    base = VideoFileClip(str(ROOT / "video.mp4"))
+    # 5 區塊（2x3，第二排置中）：上排原始/灰階/直方圖均衡，下排高斯/拉普拉斯
+    base = VideoFileClip(str(VIDEO_FILES["ORIG"]))
     w, h = base.w, base.h
     base.close()
 
     cell_w, cell_h = w // 3, h // 2
+    cell_rect = {
+        "ORIG": (0, 0, cell_w, cell_h),
+        "GRAY": (cell_w, 0, cell_w * 2, cell_h),
+        "HIST": (cell_w * 2, 0, w, cell_h),
+        "BLUR": (w // 6, cell_h, w // 6 + cell_w, h),
+        "EDGE": (w // 2, cell_h, w // 2 + cell_w, h),
+    }
 
-    def load(path: Path, x: int, y: int):
-        clip = VideoFileClip(str(path)).without_audio().subclipped(0, min(9.0, duration_s)).resized(new_size=(cell_w, cell_h))
+    def load(cell: str):
+        x1, y1, _, _ = cell_rect[cell]
+        clip = (
+            VideoFileClip(str(VIDEO_FILES[cell]))
+            .without_audio()
+            .subclipped(0, min(9.0, duration_s))
+            .resized(new_size=(cell_w, cell_h))
+        )
         if duration_s > clip.duration:
             clip = clip.with_duration(duration_s)
-        return clip.with_position((x, y))
+        return clip.with_position((x1, y1))
 
-    orig = load(ROOT / "video.mp4", 0, 0)
-    gray = load(ROOT / "gray.mp4", cell_w, 0)
-    hist = load(ROOT / "hist.mp4", cell_w * 2, 0)
-    blur = load(ROOT / "blur.mp4", w // 6, cell_h)
-    edge = load(ROOT / "edge.mp4", w // 2, cell_h)
+    layers = [load("ORIG"), load("GRAY"), load("HIST"), load("BLUR"), load("EDGE")]
 
-    layers = [orig, gray, hist, blur, edge]
-
-    # 高亮框
-    if highlight_cell in {"ORIG", "GRAY", "HIST", "BLUR", "EDGE"}:
+    if highlight_cell in cell_rect:
+        x1, y1, x2, y2 = cell_rect[highlight_cell]
         pad = 6
-        b = max(3, int(min(w, h) * 0.008))
-        if highlight_cell == "ORIG":
-            x1, y1, x2, y2 = 0, 0, cell_w, cell_h
-        elif highlight_cell == "GRAY":
-            x1, y1, x2, y2 = cell_w, 0, cell_w * 2, cell_h
-        elif highlight_cell == "HIST":
-            x1, y1, x2, y2 = cell_w * 2, 0, w, cell_h
-        elif highlight_cell == "BLUR":
-            x1, y1, x2, y2 = w // 6, cell_h, w // 6 + cell_w, h
-        else:
-            x1, y1, x2, y2 = w // 2, cell_h, w // 2 + cell_w, h
-        x1 += pad
-        y1 += pad
-        x2 -= pad
-        y2 -= pad
-        c = (255, 214, 10)
+        border = max(3, int(min(w, h) * 0.008))
+        x1, y1, x2, y2 = x1 + pad, y1 + pad, x2 - pad, y2 - pad
+        color = (255, 214, 10)
         layers.extend(
             [
-                ColorClip((x2 - x1, b), c).with_duration(duration_s).with_position((x1, y1)),
-                ColorClip((x2 - x1, b), c).with_duration(duration_s).with_position((x1, y2 - b)),
-                ColorClip((b, y2 - y1), c).with_duration(duration_s).with_position((x1, y1)),
-                ColorClip((b, y2 - y1), c).with_duration(duration_s).with_position((x2 - b, y1)),
+                ColorClip((x2 - x1, border), color).with_duration(duration_s).with_position((x1, y1)),
+                ColorClip((x2 - x1, border), color).with_duration(duration_s).with_position((x1, y2 - border)),
+                ColorClip((border, y2 - y1), color).with_duration(duration_s).with_position((x1, y1)),
+                ColorClip((border, y2 - y1), color).with_duration(duration_s).with_position((x2 - border, y1)),
             ]
         )
 
@@ -243,7 +235,7 @@ def main():
     src_audio = AudioFileClip(str(ROOT / "video.mp4"))
     audio_layers.append(src_audio.subclipped(0, min(src_audio.duration, total_duration)).with_volume_scaled(0.15))
 
-    for candidate in ["inspired-ambient-141686.mp3", "calm-background-for-video-121519.mp3", "background_music.mp3"]:
+    for candidate in BGM_CANDIDATES:
         p = ROOT / candidate
         if p.exists():
             bg_clip = AudioFileClip(str(p))
