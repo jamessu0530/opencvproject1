@@ -1,0 +1,37 @@
+# macOS / system
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+
+# Virtual environment
+.venv/
+venv/
+
+# MoviePy temporary files
+demoTEMP_MPY*
+*TEMP_MPY*
+
+# TTS intermediate outputs (generated every run)
+voice_lines/
+voiceover.wav
+voiceover.aiff
+voice-msg-*.wav
+
+# Debug / test artifacts
+frame0.png
+check_cn.png
+seg*.png
+say_test.aiff
+test.wav
+voices.txt
+
+# Generated result videos
+gray.mp4
+hist.mp4
+blur.mp4
+edge.mp4
+demo.mp4
